@@ -1,0 +1,29 @@
+{
+  "name": "gambitlab",
+  "version": "1.0.0",
+  "description": "Offline chess trainer & tactical coach powered by local Stockfish — real-time best-move arrows, motif detection, move grading, and curated drills.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "chess",
+    "stockfish",
+    "chess-trainer",
+    "tactics",
+    "uci",
+    "offline"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Aleph7/gambitlab.git"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test.js"
+  },
+  "dependencies": {
+    "chess.js": "^1.4.0"
+  }
+}

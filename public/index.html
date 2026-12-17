@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GambitLab — Offline Stockfish Chess Trainer</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="theme-emerald">
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">♞</span>
+        <div class="brand-text">
+          <h1>GambitLab</h1>
+          <span class="subtitle" id="engineStatus">Connecting to local Stockfish…</span>
+        </div>
+      </div>
+
+      <div class="controls-bar">
+        <div class="control-group">
+          <label for="modeSelect">Mode</label>
+          <select id="modeSelect">
+            <option value="self" selected>Play Yourself (Both Sides)</option>
+            <option value="vs-white">Play as White vs Stockfish</option>
+            <option value="vs-black">Play as Black vs Stockfish</option>
+          </select>
+        </div>
+
+        <div class="control-group" id="botLevelGroup" hidden>
+          <label for="botLevelSelect">Bot Strength</label>
+          <select id="botLevelSelect">
+            <option value="beginner">Beginner (~800)</option>
+            <option value="casual">Casual (~1100)</option>
+            <option value="club" selected>Club (1450)</option>
+            <option value="strong">Strong (1850)</option>
+            <option value="master">Master (2250)</option>
+            <option value="max">Full Stockfish</option>
+          </select>
+        </div>
+
+        <button id="toggleHintsBtn" class="btn btn-accent" type="button" title="Toggle best-move arrows and tactical hints">
+          <span id="hintsToggleIcon">👁</span> <span id="hintsToggleText">Hide Hints</span>
+        </button>
+        <button id="flipBoardBtn" class="btn" type="button" title="Flip board (F)">⇅ Flip</button>
+        <button id="undoBtn" class="btn" type="button" title="Undo last move">↩ Undo</button>
+        <button id="newGameBtn" class="btn btn-primary" type="button">New Game</button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Left: Eval Bar + Board -->
+      <section class="board-area">
+        <div class="eval-bar-wrap" title="Evaluation from White's perspective">
+          <div class="eval-score-top" id="evalScoreTop">0.0</div>
+          <div class="eval-bar">
+            <div class="eval-fill-white" id="evalFillWhite" style="height: 50%"></div>
+          </div>
+          <div class="eval-score-bot" id="evalScoreBot">0.0</div>
+        </div>
+
+        <div class="board-column">
+          <div class="player-strip" id="topPlayerStrip">
+            <div class="player-label">
+              <span class="color-dot black-dot" id="topColorDot"></span>
+              <span id="topPlayerName">Black</span>
+              <span class="captured-row" id="topCaptured"></span>
+            </div>
+            <span class="material-badge" id="topMaterialDiff"></span>
+          </div>
+
+          <div class="board-stage">
+            <div class="chessboard" id="chessboard" role="grid" aria-label="Chessboard"></div>
+            <svg class="arrow-overlay" id="arrowOverlay" viewBox="0 0 800 800" aria-hidden="true">
+              <defs>
+                <marker id="arrow-best" viewBox="0 0 10 10" refX="6.5" refY="5" markerWidth="4.2" markerHeight="4.2" orient="auto-start-reverse">
+                  <path d="M 0 1.2 L 8 5 L 0 8.8 z" fill="#10b981" />
+                </marker>
+                <marker id="arrow-alt1" viewBox="0 0 10 10" refX="6.5" refY="5" markerWidth="3.8" markerHeight="3.8" orient="auto-start-reverse">
+                  <path d="M 0 1.2 L 8 5 L 0 8.8 z" fill="#3b82f6" />
+                </marker>
+                <marker id="arrow-alt2" viewBox="0 0 10 10" refX="6.5" refY="5" markerWidth="3.8" markerHeight="3.8" orient="auto-start-reverse">
+                  <path d="M 0 1.2 L 8 5 L 0 8.8 z" fill="#f59e0b" />
+                </marker>
+                <marker id="arrow-preview" viewBox="0 0 10 10" refX="6.5" refY="5" markerWidth="4.2" markerHeight="4.2" orient="auto-start-reverse">
+                  <path d="M 0 1.2 L 8 5 L 0 8.8 z" fill="#a855f7" />
+                </marker>
+              </defs>
+            </svg>
+          </div>
+
+          <div class="player-strip" id="bottomPlayerStrip">
+            <div class="player-label">
+              <span class="color-dot white-dot" id="bottomColorDot"></span>
+              <span id="bottomPlayerName">White</span>
+              <span class="captured-row" id="bottomCaptured"></span>
+            </div>
+            <span class="material-badge" id="bottomMaterialDiff"></span>
+          </div>
+
+          <div class="status-ribbon">
+            <span class="turn-pill" id="turnStatus">White to move</span>
+            <span class="opening-pill" id="openingName">Starting Position</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Coach / Tactics / Tabs -->
+      <aside class="coach-panel">
+        <!-- Active Drill Banner (shown when in a puzzle drill) -->
+        <div class="card drill-banner" id="drillBanner" hidden>
+          <div class="drill-banner-head">
+            <div>
+              <span class="tag tag-purple" id="drillThemeTag">Tactic</span>
+              <strong id="drillTitle">Puzzle Title</strong>
+            </div>
+            <button id="exitDrillBtn" class="btn btn-sm" type="button">Exit Drill</button>
+          </div>
+          <p class="drill-goal" id="drillGoal"></p>
+          <div class="drill-actions">
+            <button id="drillHintBtn" class="btn btn-sm" type="button">💡 Show Hint</button>
+            <button id="drillCheckBtn" class="btn btn-sm btn-accent" type="button">✓ Reveal Answer</button>
+            <span class="drill-feedback" id="drillFeedback"></span>
+          </div>
+        </div>
+
+        <!-- Last Move Quality Review -->
+        <div class="card review-card" id="moveReviewCard" hidden>
+          <div class="review-header">
+            <span class="review-badge" id="reviewBadge">Best</span>
+            <span class="review-move" id="reviewMoveText">1. e4</span>
+            <button id="fixMistakeBtn" class="btn btn-sm btn-warning" type="button" hidden>Undo &amp; Play Best</button>
+          </div>
+          <p class="review-summary" id="reviewSummary"></p>
+        </div>
+
+        <!-- Best Move & Tactics Card -->
+        <div class="card tactics-card">
+          <div class="card-header">
+            <div>
+              <h2>Best Move &amp; Tactics</h2>
+              <span class="depth-meta" id="depthMeta">Depth —</span>
+            </div>
+            <div class="best-move-actions">
+              <button id="playBestBtn" class="btn btn-sm btn-emerald" type="button" disabled>Play Best</button>
+            </div>
+          </div>
+
+          <div id="hintsHiddenNotice" class="hints-hidden-notice" hidden>
+            <p>Hints and arrows are hidden so you can calculate on your own.</p>
+            <button id="revealHintsInlineBtn" class="btn btn-sm btn-accent" type="button">Reveal Best Move &amp; Tactics</button>
+          </div>
+
+          <div id="tacticsContent">
+            <div class="best-move-hero">
+              <div class="best-move-san" id="bestMoveSan">—</div>
+              <div class="best-move-eval-wrap">
+                <span class="eval-pill" id="bestEvalPill">0.00</span>
+                <div class="wdl-bar" id="wdlBar" title="Win / Draw / Loss probabilities">
+                  <div class="wdl-w" id="wdlW" style="width: 34%"></div>
+                  <div class="wdl-d" id="wdlD" style="width: 33%"></div>
+                  <div class="wdl-l" id="wdlL" style="width: 33%"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="motif-tags" id="motifTags"></div>
+            <ul class="tactic-explanations" id="tacticExplanations">
+              <li>Make a move or wait for Stockfish to analyze the position.</li>
+            </ul>
+
+            <!-- Step Through Tactic Line -->
+            <div class="pv-stepper" id="pvStepper" hidden>
+              <span class="stepper-label">Preview Tactic:</span>
+              <div class="stepper-btns">
+                <button id="stepStartBtn" class="btn btn-xs" type="button" title="Back to current position">⏮</button>
+                <button id="stepPrevBtn" class="btn btn-xs" type="button" title="Previous PV move">◀</button>
+                <span class="stepper-pos" id="stepperPos">0 / 0</span>
+                <button id="stepNextBtn" class="btn btn-xs" type="button" title="Next PV move">▶</button>
+              </div>
+            </div>
+
+            <!-- Top 3 Candidate Lines -->
+            <div class="candidates-wrap">
+              <div class="candidates-title">Top Candidate Lines (Multi-PV)</div>
+              <div class="candidate-list" id="candidateList"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tabs: Moves / Tactics Drills / Settings -->
+        <div class="card tabs-card">
+          <div class="tabs-header" role="tablist">
+            <button class="tab-btn active" data-tab="moves" role="tab" aria-selected="true">Moves &amp; FEN</button>
+            <button class="tab-btn" data-tab="drills" role="tab" aria-selected="false">Tactics Drills</button>
+            <button class="tab-btn" data-tab="settings" role="tab" aria-selected="false">Settings</button>
+          </div>
+
+          <div class="tab-pane active" id="tab-moves">
+            <div class="history-nav">
+              <button id="histFirstBtn" class="btn btn-xs" type="button" title="Start">|◀</button>
+              <button id="histPrevBtn" class="btn btn-xs" type="button" title="Previous (←)">◀</button>
+              <button id="histNextBtn" class="btn btn-xs" type="button" title="Next (→)">▶</button>
+              <button id="histLastBtn" class="btn btn-xs" type="button" title="Latest">▶|</button>
+            </div>
+            <div class="move-list" id="moveList"></div>
+            <div class="fen-pgn-tools">
+              <div class="fen-row">
+                <input id="fenInput" type="text" readonly aria-label="Current FEN" />
+                <button id="copyFenBtn" class="btn btn-xs" type="button">Copy FEN</button>
+              </div>
+              <div class="import-row">
+                <input id="loadInput" type="text" placeholder="Paste FEN or PGN to study…" aria-label="Load FEN or PGN" />
+                <button id="loadBtn" class="btn btn-xs btn-primary" type="button">Load</button>
+                <button id="copyPgnBtn" class="btn btn-xs" type="button">Copy PGN</button>
+              </div>
+              <div class="load-error" id="loadError" hidden></div>
+            </div>
+          </div>
+
+          <div class="tab-pane" id="tab-drills">
+            <p class="tab-intro">Practice classic checkmates and tactical patterns offline with instant Stockfish feedback.</p>
+            <div class="drill-list" id="drillList"></div>
+          </div>
+
+          <div class="tab-pane" id="tab-settings">
+            <div class="settings-list">
+              <div class="setting-item">
+                <label for="speedSelect">Analysis Depth / Speed</label>
+                <select id="speedSelect">
+                  <option value="300">Fast (300ms)</option>
+                  <option value="650" selected>Balanced (650ms)</option>
+                  <option value="1300">Deep (1300ms)</option>
+                </select>
+              </div>
+              <div class="setting-item">
+                <label for="themeSelect">Board Theme</label>
+                <select id="themeSelect">
+                  <option value="emerald" selected>Classic Emerald</option>
+                  <option value="walnut">Walnut Wood</option>
+                  <option value="slate">Midnight Slate</option>
+                </select>
+              </div>
+              <label class="setting-check">
+                <input type="checkbox" id="showCandidateArrowsCheck" checked />
+                <span>Show 2nd &amp; 3rd candidate arrows (blue / amber)</span>
+              </label>
+              <label class="setting-check">
+                <input type="checkbox" id="soundToggleCheck" checked />
+                <span>Enable move &amp; check sound effects</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Promotion Picker Modal -->
+  <div class="modal-backdrop" id="promotionModal" hidden>
+    <div class="modal-box">
+      <h3>Choose Promotion</h3>
+      <div class="promo-choices" id="promoChoices"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
