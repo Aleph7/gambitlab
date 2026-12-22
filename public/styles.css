@@ -46,6 +46,11 @@ html, body {
   -webkit-font-smoothing: antialiased;
   overflow-x: clip;
   -webkit-text-size-adjust: 100%;
+  touch-action: manipulation;
+}
+
+button, a, select, input, label, .move-cell, .candidate-row, .drill-item, .promo-btn, .tab-btn {
+  touch-action: manipulation;
 }
 
 .app-shell {

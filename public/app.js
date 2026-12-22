@@ -885,14 +885,21 @@ function selectSquare(sq) {
   renderBoard();
 }
 
+// Prevent iOS Safari double-tap zoom on rapid board taps (board uses pointer events, not click)
+el.chessboard.addEventListener('touchend', (e) => {
+  if (e.touches.length === 0) e.preventDefault();
+}, { passive: false });
+el.chessboard.addEventListener('dblclick', (e) => e.preventDefault());
+
 // Pointer drag & click handling (mouse + touch / iOS Safari friendly)
 let dragState = null;
 
 el.chessboard.addEventListener('pointerdown', (e) => {
-  if (!e.isPrimary || e.button !== 0 || !isHumanTurn()) return;
+  if (!e.isPrimary || e.button !== 0) return;
   const sqEl = e.target.closest('.square');
   if (!sqEl) return;
   e.preventDefault();
+  if (!isHumanTurn()) return;
   const sq = sqEl.dataset.square;
 
   const chess = new Chess(state.timeline[state.viewIndex].fen);
