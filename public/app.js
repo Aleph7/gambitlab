@@ -131,6 +131,50 @@ const el = {
 
 // Web Audio API sound effects (100% offline)
 let audioCtx = null;
+function unlockAudio() {
+  if (!state.soundEnabled) return;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch {
+    // ignore audio issues
+  }
+}
+window.addEventListener('touchstart', unlockAudio, { once: true, passive: true });
+window.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
+
+function copyText(text, fallbackInput = null) {
+  if (navigator.clipboard && window.isSecureContext) {
+    return navigator.clipboard.writeText(text).catch(() => fallbackCopy(text, fallbackInput));
+  }
+  return fallbackCopy(text, fallbackInput);
+}
+
+function fallbackCopy(text, fallbackInput = null) {
+  try {
+    if (fallbackInput) {
+      fallbackInput.focus();
+      fallbackInput.select();
+      fallbackInput.setSelectionRange(0, text.length);
+      document.execCommand('copy');
+      fallbackInput.blur();
+      return Promise.resolve();
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  } catch {
+    // ignore clipboard failures
+  }
+  return Promise.resolve();
+}
+
 function playTone(type) {
   if (!state.soundEnabled) return;
   try {
@@ -503,7 +547,7 @@ function renderEvalAndTactics(data) {
   const evalText = formatEvalText(evalWhite);
   const whitePct = evalToWhiteHeightPct(evalWhite);
 
-  el.evalFillWhite.style.height = `${whitePct}%`;
+  el.evalFillWhite.style.setProperty('--eval-white-pct', `${whitePct}%`);
   el.evalScoreTop.textContent = state.orientation === 'w' ? evalText : '';
   el.evalScoreBot.textContent = state.orientation === 'w' ? '' : evalText;
   if (state.orientation === 'w') {
@@ -841,19 +885,20 @@ function selectSquare(sq) {
   renderBoard();
 }
 
-// Pointer drag & click handling
+// Pointer drag & click handling (mouse + touch / iOS Safari friendly)
 let dragState = null;
 
 el.chessboard.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || !isHumanTurn()) return;
+  if (!e.isPrimary || e.button !== 0 || !isHumanTurn()) return;
   const sqEl = e.target.closest('.square');
   if (!sqEl) return;
+  e.preventDefault();
   const sq = sqEl.dataset.square;
 
   const chess = new Chess(state.timeline[state.viewIndex].fen);
   const piece = chess.get(sq);
 
-  // If clicking a legal destination of an already selected piece, complete move on pointerup
+  // If clicking a legal destination of an already selected piece, complete move immediately
   if (state.selectedSq && state.legalTargets.some((m) => m.to === sq)) {
     attemptSquareMove(state.selectedSq, sq);
     return;
@@ -867,6 +912,8 @@ el.chessboard.addEventListener('pointerdown', (e) => {
   }
 
   dragState = {
+    pointerId: e.pointerId,
+    pointerType: e.pointerType,
     from: sq,
     startX: e.clientX,
     startY: e.clientY,
@@ -879,7 +926,7 @@ el.chessboard.addEventListener('pointerdown', (e) => {
 });
 
 window.addEventListener('pointermove', (e) => {
-  if (!dragState) return;
+  if (!dragState || e.pointerId !== dragState.pointerId) return;
   const dist = Math.hypot(e.clientX - dragState.startX, e.clientY - dragState.startY);
   if (!dragState.dragging && dist > 6) {
     dragState.dragging = true;
@@ -890,18 +937,24 @@ window.addEventListener('pointermove', (e) => {
     dragState.ghost = ghost;
   }
   if (dragState.dragging && dragState.ghost) {
+    const touchOffset = dragState.pointerType === 'touch' ? 28 : 0;
     dragState.ghost.style.left = `${e.clientX}px`;
-    dragState.ghost.style.top = `${e.clientY}px`;
+    dragState.ghost.style.top = `${e.clientY - touchOffset}px`;
   }
 });
 
-window.addEventListener('pointerup', (e) => {
-  if (!dragState) return;
+function clearDrag() {
+  if (!dragState) return null;
   const ds = dragState;
   dragState = null;
   if (ds.ghost) ds.ghost.remove();
+  return ds;
+}
 
-  if (ds.dragging) {
+window.addEventListener('pointerup', (e) => {
+  if (!dragState || e.pointerId !== dragState.pointerId) return;
+  const ds = clearDrag();
+  if (ds && ds.dragging) {
     const targetEl = document.elementFromPoint(e.clientX, e.clientY);
     const sqEl = targetEl?.closest?.('.square');
     const toSq = sqEl?.dataset?.square;
@@ -909,6 +962,11 @@ window.addEventListener('pointerup', (e) => {
       attemptSquareMove(ds.from, toSq);
     }
   }
+});
+
+window.addEventListener('pointercancel', (e) => {
+  if (!dragState || e.pointerId !== dragState.pointerId) return;
+  clearDrag();
 });
 
 function jumpToHistory(index) {
@@ -1111,7 +1169,7 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
 
 // Copy / Load FEN & PGN
 el.copyFenBtn.addEventListener('click', async () => {
-  await navigator.clipboard?.writeText(el.fenInput.value).catch(() => {});
+  await copyText(el.fenInput.value, el.fenInput);
   el.copyFenBtn.textContent = 'Copied!';
   setTimeout(() => { el.copyFenBtn.textContent = 'Copy FEN'; }, 1200);
 });
@@ -1121,7 +1179,7 @@ el.copyPgnBtn.addEventListener('click', async () => {
   for (const m of state.timeline.slice(1, state.viewIndex + 1)) {
     c.move({ from: m.from, to: m.to, promotion: m.promotion });
   }
-  await navigator.clipboard?.writeText(c.pgn()).catch(() => {});
+  await copyText(c.pgn());
   el.copyPgnBtn.textContent = 'Copied PGN!';
   setTimeout(() => { el.copyPgnBtn.textContent = 'Copy PGN'; }, 1200);
 });
