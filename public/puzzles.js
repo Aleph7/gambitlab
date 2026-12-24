@@ -85,7 +85,7 @@ export const PUZZLES = [
     title: 'Greek Gift Sacrifice',
     theme: 'Sacrifice',
     difficulty: 'Intermediate',
-    fen: 'r1bq1rk1/pppn1ppp/4p3/3pP3/1b1P4/2NB1N2/PP3PPP/R1BQK2R w KQ - 0 8',
+    fen: 'rnbq1rk1/pppn1ppp/4p3/3pP3/1b1P4/2NB1N2/PPP2PPP/R1BQK2R w KQ - 5 7',
     solutionUci: 'd3h7',
     goal: 'Shatter Black’s castled king with a classic bishop sacrifice.',
     hint: 'Take on h7 with the bishop, planning Ng5+ next.'

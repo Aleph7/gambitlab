@@ -28,9 +28,11 @@ const state = {
   // Engine analysis cache by FEN
   analysisCache: new Map(),
   currentAnalysis: null,
+  analysisFen: null, // position that currentAnalysis belongs to
   lastMoveReview: null,
   analysisSeq: 0,
   botThinking: false,
+  botSeq: 0, // bumped to discard a pending bot reply
 
   // PV Stepper preview
   pvPreviewMoves: [], // array of { fen, from, to, san }
@@ -223,8 +225,29 @@ function getCurrentEntry() {
   return state.timeline[state.viewIndex];
 }
 
-function getDisplayedChess() {
-  return new Chess(getCurrentEntry().fen);
+function freshAnalysis() {
+  return state.analysisFen === state.timeline[state.viewIndex].fen ? state.currentAnalysis : null;
+}
+
+function humanColor() {
+  if (state.mode === 'vs-white') return 'w';
+  if (state.mode === 'vs-black') return 'b';
+  return null; // self mode: both sides
+}
+
+function isBotTurn() {
+  if (state.mode === 'self' || state.viewIndex !== state.timeline.length - 1) return false;
+  const chess = new Chess(state.timeline[state.viewIndex].fen);
+  return !chess.isGameOver() && chess.turn() !== humanColor();
+}
+
+// Latest earlier position where the human is to move, or null if there is none
+function undoTarget() {
+  for (let i = state.viewIndex - 1; i >= 0; i--) {
+    const turn = state.timeline[i].fen.split(' ')[1];
+    if (state.mode === 'self' || turn === humanColor()) return i;
+  }
+  return null;
 }
 
 function isHumanTurn() {
@@ -279,8 +302,8 @@ function drawArrows() {
     if (entry?.from && entry?.to) {
       arrows.push({ from: entry.from, to: entry.to, color: '#a855f7', marker: 'arrow-preview', opacity: 0.9, width: 15 });
     }
-  } else if (state.showHints && state.currentAnalysis && !state.currentAnalysis.gameOver) {
-    const lines = state.currentAnalysis.lines || [];
+  } else if (state.showHints && freshAnalysis() && !freshAnalysis().gameOver) {
+    const lines = freshAnalysis().lines || [];
     if (state.showCandidateArrows) {
       if (lines[2]?.uciMoves?.[0]) {
         const u = lines[2].uciMoves[0];
@@ -485,7 +508,7 @@ function renderStatus(chess) {
     : detectOpening(sanHistory) || 'Custom / Middlegame';
 
   el.fenInput.value = state.timeline[state.viewIndex].fen;
-  el.undoBtn.disabled = state.viewIndex === 0 || state.botThinking;
+  el.undoBtn.disabled = undoTarget() === null || state.botThinking;
 }
 
 function renderMoveList() {
@@ -702,9 +725,19 @@ async function analyzeCurrentPosition(lastMoveCtx = null) {
   if (!lastMoveCtx && state.analysisCache.has(fen)) {
     const cached = state.analysisCache.get(fen);
     state.currentAnalysis = cached;
+    state.analysisFen = fen;
     renderEvalAndTactics(cached);
     return;
   }
+
+  // Drop controls that still refer to the previous position
+  state.analysisFen = null;
+  state.pvPreviewMoves = [];
+  state.hoverArrow = null;
+  el.playBestBtn.disabled = true;
+  el.pvStepper.hidden = true;
+  el.candidateList.innerHTML = '';
+  drawArrows();
 
   el.depthMeta.textContent = 'Analyzing with Stockfish…';
 
@@ -724,6 +757,7 @@ async function analyzeCurrentPosition(lastMoveCtx = null) {
 
     state.analysisCache.set(fen, data);
     state.currentAnalysis = data;
+    state.analysisFen = fen;
     renderEvalAndTactics(data);
 
     if (data.moveReview && lastMoveCtx?.entry) {
@@ -740,8 +774,9 @@ async function analyzeCurrentPosition(lastMoveCtx = null) {
 function playMove(from, to, promotion = undefined) {
   const baseEntry = state.timeline[state.viewIndex];
   const chess = new Chess(baseEntry.fen);
-  const preBest = state.currentAnalysis?.bestMove?.uci || null;
-  const preEval = state.currentAnalysis?.evalWhite || null;
+  const before = freshAnalysis();
+  const preBest = before?.bestMove?.uci || null;
+  const preEval = before?.evalWhite || null;
 
   let move;
   try {
@@ -750,6 +785,9 @@ function playMove(from, to, promotion = undefined) {
     return false;
   }
   if (!move) return false;
+
+  const byHuman = humanColor() === null || move.color === humanColor();
+  if (byHuman) el.moveReviewCard.hidden = true;
 
   const uci = move.from + move.to + (move.promotion || '');
   const newEntry = {
@@ -768,6 +806,8 @@ function playMove(from, to, promotion = undefined) {
   state.selectedSq = null;
   state.legalTargets = [];
   state.pvPreviewIndex = 0;
+  state.botSeq++;
+  state.botThinking = false;
 
   if (chess.inCheck()) playTone('check');
   else if (move.captured) playTone('capture');
@@ -781,7 +821,7 @@ function playMove(from, to, promotion = undefined) {
     evaluateDrillMove(uci, chess);
   }
 
-  const lastMoveCtx = preEval
+  const lastMoveCtx = byHuman && preEval
     ? {
         prevBestUci: preBest,
         playedUci: uci,
@@ -791,40 +831,49 @@ function playMove(from, to, promotion = undefined) {
       }
     : null;
 
-  analyzeCurrentPosition(lastMoveCtx);
-
-  // Trigger bot response if playing vs Stockfish
-  if (!chess.isGameOver() && !isHumanTurn() && state.mode !== 'self') {
-    requestBotMove();
-  }
+  // The bot waits for this analysis, otherwise its search would cancel the move grade
+  requestBotMove(analyzeCurrentPosition(lastMoveCtx));
 
   return true;
 }
 
-async function requestBotMove() {
+async function requestBotMove(after) {
+  if (!isBotTurn()) return;
+  const seq = ++state.botSeq;
   const fen = state.timeline[state.viewIndex].fen;
   state.botThinking = true;
   renderBoard();
 
   try {
+    await after;
+    if (seq !== state.botSeq) return;
     const res = await fetch('/api/bot-move', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ fen, level: state.botLevel })
     });
     const data = await res.json();
+    if (seq !== state.botSeq) return;
     state.botThinking = false;
-    if (data.uci) {
-      // Ensure board didn't reset while bot was thinking
-      if (state.timeline[state.viewIndex].fen === fen) {
-        playMove(data.from, data.to, data.promotion || undefined);
-        return;
-      }
-    }
+    if (data.uci && playMove(data.from, data.to, data.promotion || undefined)) return;
   } catch {
+    if (seq !== state.botSeq) return;
     state.botThinking = false;
   }
   renderBoard();
+}
+
+// Call after any jump to another position: discards a pending reply and asks again if due
+function syncPosition() {
+  state.botSeq++;
+  state.botThinking = false;
+  state.selectedSq = null;
+  state.legalTargets = [];
+  state.pvPreviewIndex = 0;
+  el.moveReviewCard.hidden = true;
+  renderBoard();
+  renderMoveList();
+  requestBotMove(analyzeCurrentPosition());
 }
 
 function evaluateDrillMove(playedUci, afterChess) {
@@ -979,12 +1028,7 @@ window.addEventListener('pointercancel', (e) => {
 function jumpToHistory(index) {
   if (index < 0 || index >= state.timeline.length) return;
   state.viewIndex = index;
-  state.selectedSq = null;
-  state.legalTargets = [];
-  state.pvPreviewIndex = 0;
-  renderBoard();
-  renderMoveList();
-  analyzeCurrentPosition();
+  syncPosition();
 }
 
 function resetGame(fen = START_FEN, clearDrill = true) {
@@ -994,12 +1038,8 @@ function resetGame(fen = START_FEN, clearDrill = true) {
   }
   state.timeline = [{ fen, san: null, from: null, to: null, uci: null, color: null }];
   state.viewIndex = 0;
-  state.selectedSq = null;
-  state.legalTargets = [];
-  state.pvPreviewIndex = 0;
   state.pvPreviewMoves = [];
   state.lastMoveReview = null;
-  el.moveReviewCard.hidden = true;
 
   if (state.mode === 'vs-black') {
     state.orientation = 'b';
@@ -1007,28 +1047,15 @@ function resetGame(fen = START_FEN, clearDrill = true) {
     state.orientation = 'w';
   }
 
-  renderBoard();
-  renderMoveList();
-  analyzeCurrentPosition();
-
-  if (!isHumanTurn() && state.mode !== 'self') {
-    requestBotMove();
-  }
+  syncPosition();
 }
 
 function undoMove() {
-  if (state.viewIndex === 0 || state.botThinking) return;
-  const stepsBack = state.mode === 'self' || state.viewIndex === 1 ? 1 : 2;
-  const target = Math.max(0, state.viewIndex - stepsBack);
+  const target = undoTarget();
+  if (target === null || state.botThinking) return;
   state.timeline = state.timeline.slice(0, target + 1);
   state.viewIndex = target;
-  state.selectedSq = null;
-  state.legalTargets = [];
-  state.pvPreviewIndex = 0;
-  el.moveReviewCard.hidden = true;
-  renderBoard();
-  renderMoveList();
-  analyzeCurrentPosition();
+  syncPosition();
 }
 
 function loadPuzzle(puzzle) {
@@ -1053,7 +1080,7 @@ function setHintsVisible(visible) {
   state.showHints = visible;
   el.hintsToggleIcon.textContent = visible ? '👁' : '🙈';
   el.hintsToggleText.textContent = visible ? 'Hide Hints' : 'Show Hints';
-  if (state.currentAnalysis) renderEvalAndTactics(state.currentAnalysis);
+  if (freshAnalysis()) renderEvalAndTactics(freshAnalysis());
   else drawArrows();
 }
 
@@ -1098,14 +1125,14 @@ el.revealHintsInlineBtn.addEventListener('click', () => setHintsVisible(true));
 el.flipBoardBtn.addEventListener('click', () => {
   state.orientation = state.orientation === 'w' ? 'b' : 'w';
   renderBoard();
-  if (state.currentAnalysis) renderEvalAndTactics(state.currentAnalysis);
+  if (freshAnalysis()) renderEvalAndTactics(freshAnalysis());
 });
 
 el.undoBtn.addEventListener('click', undoMove);
 el.newGameBtn.addEventListener('click', () => resetGame(START_FEN, true));
 
 el.playBestBtn.addEventListener('click', () => {
-  const best = state.currentAnalysis?.bestMove;
+  const best = freshAnalysis()?.bestMove;
   if (best && isHumanTurn()) {
     playMove(best.from, best.to, best.promotion);
   }
@@ -1184,7 +1211,7 @@ el.copyFenBtn.addEventListener('click', async () => {
 el.copyPgnBtn.addEventListener('click', async () => {
   const c = new Chess(state.timeline[0].fen);
   for (const m of state.timeline.slice(1, state.viewIndex + 1)) {
-    c.move({ from: m.from, to: m.to, promotion: m.promotion });
+    c.move({ from: m.from, to: m.to, promotion: m.uci[4] });
   }
   await copyText(c.pgn());
   el.copyPgnBtn.textContent = 'Copied PGN!';
@@ -1229,11 +1256,8 @@ el.loadBtn.addEventListener('click', () => {
     el.drillBanner.hidden = true;
     state.timeline = newTimeline;
     state.viewIndex = newTimeline.length - 1;
-    state.pvPreviewIndex = 0;
     el.loadInput.value = '';
-    renderBoard();
-    renderMoveList();
-    analyzeCurrentPosition();
+    syncPosition();
   } catch {
     el.loadError.textContent = 'Could not parse input as a valid FEN or PGN.';
     el.loadError.hidden = false;
@@ -1262,6 +1286,7 @@ el.soundToggleCheck.addEventListener('change', () => {
 
 // Keyboard shortcuts
 window.addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
     return;
   }
@@ -1270,7 +1295,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key.toLowerCase() === 'f') {
     state.orientation = state.orientation === 'w' ? 'b' : 'w';
     renderBoard();
-    if (state.currentAnalysis) renderEvalAndTactics(state.currentAnalysis);
+    if (freshAnalysis()) renderEvalAndTactics(freshAnalysis());
   }
 });
 

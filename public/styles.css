@@ -103,6 +103,11 @@ button, a, select, input, label, .move-cell, .candidate-row, .drill-item, .promo
   gap: 8px;
 }
 
+/* Class rules that set display would otherwise override the hidden attribute */
+[hidden] {
+  display: none !important;
+}
+
 .control-group {
   display: flex;
   align-items: center;

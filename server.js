@@ -66,10 +66,9 @@ function validateFen(fen) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url || '/', `http://localhost:${PORT}`);
-  const pathname = url.pathname;
-
   try {
+    const { pathname } = new URL(req.url || '/', `http://localhost:${PORT}`);
+
     if (req.method === 'GET' && pathname === '/api/health') {
       await engine.init();
       return sendJson(res, 200, {

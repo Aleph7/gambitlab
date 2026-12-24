@@ -87,7 +87,8 @@ async function runTests() {
   for (const p of PUZZLES) {
     const c = new Chess(p.fen);
     assert.equal(c.isGameOver(), false, `Puzzle ${p.id} should not already be game over`);
-    const res = await engine.analyze(p.fen, { movetime: 350, multipv: 1 });
+    // Fixed depth: a time limit makes close calls depend on machine speed
+    const res = await engine.analyze(p.fen, { depth: 18, multipv: 1 });
     const top = res.lines[0]?.uciMoves?.[0];
     assert.equal(
       top,
@@ -137,6 +138,9 @@ async function runTests() {
         req.write(JSON.stringify(payload));
         req.end();
       });
+
+    const malformed = await get('//[');
+    assert.equal(malformed.status, 400, 'Malformed path should be rejected, not crash');
 
     const health = await get('/api/health');
     assert.equal(health.status, 200);
